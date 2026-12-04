@@ -58,3 +58,17 @@ def test_integracion_envio_endpoint():
 
     resp_err = client.get("/envio/-5")
     assert resp_err.status_code == 400
+
+def test_integracion_traza_header():
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    assert "x-trace-id" in resp.headers
+    assert len(resp.headers["x-trace-id"]) == 32
+
+
+def test_integracion_metricas_prometheus():
+    client.post("/compra", json={"precio": 200, "descuento": 25})
+    resp = client.get("/metrics")
+    assert resp.status_code == 200
+    assert "tienda_http_requests_total" in resp.text
+    assert "tienda_compras_total" in resp.text

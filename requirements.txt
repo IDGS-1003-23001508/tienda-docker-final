@@ -1,2 +1,6 @@
-fastapi>=0.115,<1
+fastapi>=0.162,<1
 uvicorn>=0.30,<1
+prometheus-client>=0.21,<1
+opentelemetry-api>=1.28,<2
+opentelemetry-sdk>=1.28,<2
+opentelemetry-exporter-otlp-proto-http>=1.28,<2

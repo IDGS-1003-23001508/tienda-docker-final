@@ -82,3 +82,30 @@ jobs:
           tags: |
             ${{ steps.meta.outputs.image_name }}:${{ steps.meta.outputs.version }}
             ${{ steps.meta.outputs.image_name }}:latest
+
+  desplegar-staging:
+    name: Continuous Deployment automatico en staging (kind)
+    needs: publicar-imagen
+    runs-on: [self-hosted, Windows, X64]
+    environment: staging
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Descargar y cargar imagen en kind
+        shell: powershell
+        run: |
+          $version = "${{ needs.publicar-imagen.outputs.version }}"
+          $image = "${{ needs.publicar-imagen.outputs.image_name }}:$version"
+          docker pull $image
+          docker tag $image "tienda-final:$version"
+          kind load docker-image "tienda-final:$version" --name devops-clase
+
+      - name: Desplegar automaticamente en staging
+        shell: powershell
+        run: |
+          $version = "${{ needs.publicar-imagen.outputs.version }}"
+          kubectl apply -n staging -f k8s/staging/service.yaml
+          kubectl set image deployment/tienda-api "tienda=tienda-final:$version" -n staging
+          kubectl rollout status deployment/tienda-api -n staging --timeout=120s

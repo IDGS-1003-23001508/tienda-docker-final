@@ -1,0 +1,73 @@
+name: CD - Despliegue Azul-Verde (Blue-Green) en Produccion
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version de GHCR a desplegar (ej. 1.1.0)"
+        required: true
+        default: "1.1.0"
+      target_slot:
+        description: "Slot destino que recibira el trafico productivo"
+        type: choice
+        required: true
+        default: "green"
+        options:
+          - green
+          - blue
+      accion:
+        description: "Accion a ejecutar"
+        type: choice
+        required: true
+        default: "desplegar_y_cortar"
+        options:
+          - desplegar_y_cortar
+          - solo_rollback
+
+permissions:
+  contents: read
+
+jobs:
+  blue-green-production:
+    name: Promocion Blue-Green en Production
+    runs-on: [self-hosted, Windows, X64]
+    environment: production
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar imagen y actualizar slot destino
+        if: ${{ inputs.accion == 'desplegar_y_cortar' }}
+        shell: powershell
+        run: |
+          $version = "${{ inputs.version }}"
+          $slot = "${{ inputs.target_slot }}"
+          $image = "ghcr.io/idgs-1003-23001508/tienda-docker-final:$version"
+
+          Write-Host "1. Descargando y cargando $image en kind..."
+          docker pull $image
+          docker tag $image "tienda-final:$version"
+          kind load docker-image "tienda-final:$version" --name devops-clase
+
+          Write-Host "2. Actualizando Deployment tienda-$slot sin afectar el slot activo..."
+          kubectl set image "deployment/tienda-$slot" "tienda=tienda-final:$version" -n production
+          kubectl rollout status "deployment/tienda-$slot" -n production --timeout=120s
+
+      - name: Conmutar trafico productivo (Corte Azul-Verde / Rollback)
+        shell: powershell
+        run: |
+          $slot = "${{ inputs.target_slot }}"
+          $otro = if ($slot -eq "green") { "blue" } else { "green" }
+
+          $patchProd = @{ spec = @{ selector = @{ app = "tienda-api"; slot = $slot } } } | ConvertTo-Json -Compress
+          $patchProd | Set-Content -Path patch-prod.json -Encoding ascii
+          kubectl patch service tienda-service -n production --type=merge --patch-file patch-prod.json
+
+          $patchPrev = @{ spec = @{ selector = @{ app = "tienda-api"; slot = $otro } } } | ConvertTo-Json -Compress
+          $patchPrev | Set-Content -Path patch-prev.json -Encoding ascii
+          kubectl patch service tienda-preview -n production --type=merge --patch-file patch-prev.json
+
+          Write-Host "Trafico productivo conmutado exitosamente al slot: $slot"
+          kubectl get service tienda-service -n production -o wide
+          kubectl get pods -n production -L slot

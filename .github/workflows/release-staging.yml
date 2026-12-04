@@ -1,0 +1,84 @@
+name: Release GHCR y Continuous Deployment (Staging)
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version a construir (ej. 1.0.0)"
+        required: true
+        default: "1.0.0"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  validar:
+    name: Validar pruebas antes de publicar
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: Ejecutar Ruff y Pytest
+        run: |
+          python -m ruff check .
+          python -m pytest
+
+  publicar-imagen:
+    name: Construir y publicar imagen en GHCR
+    needs: validar
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      image_name: ${{ steps.meta.outputs.image_name }}
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Preparar nombre y version semantica
+        id: meta
+        shell: bash
+        run: |
+          IMAGE_PATH="${GITHUB_REPOSITORY,,}"
+          IMAGE_NAME="ghcr.io/$IMAGE_PATH"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+          else
+            VERSION="${{ inputs.version }}"
+          fi
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "image_name=$IMAGE_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Iniciar sesion en GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Construir y publicar en GHCR
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.version }}
+          tags: |
+            ${{ steps.meta.outputs.image_name }}:${{ steps.meta.outputs.version }}
+            ${{ steps.meta.outputs.image_name }}:latest

@@ -1,0 +1,83 @@
+name: CI - Calidad, Pruebas y Build Docker
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pruebas:
+    name: Analisis estatico y pruebas (7 tipos)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependencias de desarrollo
+        run: python -m pip install -r requirements-dev.txt
+
+      - name: 1. Analisis de codigo estatico (Ruff)
+        run: python -m ruff check .
+
+      - name: 2. Pruebas unitarias
+        run: python -m pytest tests/test_unitarias.py
+
+      - name: 3. Pruebas de integracion
+        run: python -m pytest tests/test_integracion.py
+
+      - name: 4. Pruebas de sistema
+        run: python -m pytest tests/test_sistema.py
+
+      - name: 5. Pruebas de aceptacion
+        run: python -m pytest tests/test_aceptacion.py
+
+      - name: 6. Pruebas de regresion
+        run: python -m pytest tests/test_regresion.py
+
+      - name: 7. Prueba de rendimiento y carga (Locust headless)
+        shell: bash
+        run: |
+          python -m uvicorn app.api:app --host 127.0.0.1 --port 8000 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8000/health > /dev/null; then
+              break
+            fi
+            sleep 0.5
+          done
+
+          python -m locust -f performance/locustfile.py \
+            --headless -u 15 -r 5 -t 10s \
+            --host http://127.0.0.1:8000
+
+  docker-build-check:
+    name: Validar construccion de imagen Docker
+    needs: pruebas
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Construir imagen (sin publicar)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: tienda-devops-final:ci-check
